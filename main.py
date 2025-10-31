@@ -268,10 +268,73 @@ class TricountHandler:
 
             print(f"Transactions have been saved to {file_name}.csv.")
 
+     @staticmethod
+    def write_to_csv_2(memberships, transactions, file_name):
+        """
+        Writes transactions to CSV with columns:
+        Who Paid | Total amount | <one column per member> | Currency | Description | When | Category
+
+        memberships: list of {"Name": "..."} (order preserved)
+        transactions: list of transaction dicts produced by parse_tricount_data
+        file_name: output path without .csv
+        """
+        members = [m["Name"] for m in memberships]
+
+        with open(f"{file_name}.csv", "w", encoding="utf-8", newline="") as csvfile:
+            writer = csv.writer(csvfile, delimiter=";")
+            headers = ["Who Paid", "Total amount"] + members + ["Currency", "Description", "When", "Category"]
+            writer.writerow(headers)
+
+            for tx in transactions:
+                shares = tx.get("Shares", {}) or {}
+
+                # compute total as sum of absolute shares (robust to sign)
+                total_amount = 0.0
+                for v in shares.values():
+                    try:
+                        total_amount += abs(float(v))
+                    except Exception:
+                        # ignore malformed values
+                        continue
+
+                # amounts per member in same order as members list
+                member_amounts = []
+                for member in members:
+                    raw = shares.get(member, 0.0)
+                    try:
+                        amt = abs(float(raw))
+                    except Exception:
+                        amt = 0.0
+                    member_amounts.append(f"{amt:.2f}")
+
+                # format date (YYYY-MM-DD) if possible
+                when_val = tx.get("When", "")
+                when_str = ""
+                if when_val:
+                    try:
+                        when_str = datetime.strptime(when_val, "%Y-%m-%d %H:%M:%S.%f").strftime("%Y-%m-%d")
+                    except Exception:
+                        # fallback: use original string
+                        when_str = when_val
+
+                row = [
+                    tx.get("Who Paid", ""),
+                    f"{total_amount:.2f}",
+                    *member_amounts,
+                    tx.get("Currency", ""),
+                    tx.get("Description", ""),
+                    when_str,
+                    tx.get("Category", "")
+                ]
+
+                writer.writerow(row)
+
+        print(f"Transactions have been saved to {file_name}.csv.")
+
 
 if __name__ == "__main__":
     # example key
-    tricount_key = "tISWyMCgrIMgFuxudZ"
+    tricount_key = "tGwXSKhjYTuumlmZqq"
 
     api = TricountAPI()
     api.authenticate()
@@ -290,7 +353,8 @@ if __name__ == "__main__":
 
     memberships, transactions = handler.parse_tricount_data(data)
 
-    handler.write_to_csv(transactions, file_name=f"Transactions {tricount_title}")
+    #handler.write_to_csv(transactions, file_name=f"Transactions {tricount_title}")
+    handler.write_to_csv_2(memberships, transactions, file_name=f"Transactions {tricount_title}")
 
     #handler.write_to_excel(transactions, file_name=f"Transactions {tricount_title}")
     #handler.write_to_sesterce_csv(memberships, transactions, f"Transaction {tricount_title} (Sesterce)")
