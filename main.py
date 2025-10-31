@@ -225,7 +225,8 @@ class TricountHandler:
 
         Each transaction will be processed by the `prepare_transaction_data` method and written to the file.
         """
-        with open(f"{file_name}.csv", "w") as csvfile:
+        #with open(f"{file_name}.csv", "w") as csvfile:
+        with open(f"{file_name}.csv", "w", encoding="utf-8", newline="") as csvfile:
             headers = ["Who Paid", "Total", "Currency", "Description", "When", "Involved", "File Names", "Attachment URLs", "Category"]
             transaction_writer = csv.writer(csvfile, delimiter=";")
             transaction_writer.writerow(headers)
