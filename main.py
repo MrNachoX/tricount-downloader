@@ -68,22 +68,42 @@ class TricountHandler:
             currency = transaction["amount"]["currency"]
             description = transaction.get("description", "")
             when = transaction["date"]
+            allocations = transaction["allocations"]
             shares = {
                 alloc["membership"]["RegistryMembershipNonUser"]["alias"]["display_name"]: abs(float(alloc["amount"]["value"]))
-                for alloc in transaction["allocations"]
-                }
+                for alloc in allocations
+            }
+            alloc_types = [alloc["type"] for alloc in allocations]
+            if any(t == "AMOUNT" for t in alloc_types):
+                split_type = "By amounts"
+            elif len(set(alloc["share_ratio"] for alloc in allocations)) <= 1:
+                split_type = "Equal"
+            else:
+                split_type = "By shares"
             category = transaction["category"]
+            category_custom = transaction.get("category_custom")
             attachments = transaction.get("attachment", [])
+            amount_local = transaction["amount_local"]
+            if amount_local["currency"] != currency:
+                original_amount = abs(float(amount_local["value"]))
+                original_currency = amount_local["currency"]
+            else:
+                original_amount = ""
+                original_currency = ""
 
             transactions.append({
                 "Type": type_transaction,
                 "Who Paid": who_paid,
                 "Total": total,
                 "Currency": currency,
+                "OriginalAmount": original_amount,
+                "OriginalCurrency": original_currency,
                 "Description": description,
                 "When": when,
                 "Shares": shares,
+                "SplitType": split_type,
                 "Category": category,
+                "CategoryCustom": category_custom or "",
                 "Attachments": attachments
             })
 
@@ -122,27 +142,22 @@ class TricountHandler:
             file.write(response.content)
 
     @staticmethod
-    def prepare_transaction_data(transaction):
-        """
-        Helper method to prepare the data for each transaction.
-        Extracts involved people, formatted date, and attachment URLs.
-        """
-        # List of involved people involved in the transaction
-        involved = ", ".join([name for name, amount in transaction["Shares"].items() if amount > 0])
-
-        # Prepare the row data for the transaction
+    def prepare_transaction_data(transaction, members):
         row_data = [
             transaction["Who Paid"],
             transaction["Total"],
             transaction["Currency"],
+            transaction["OriginalAmount"],
+            transaction["OriginalCurrency"],
             transaction["Description"],
             datetime.strptime(transaction["When"], "%Y-%m-%d %H:%M:%S.%f").strftime("%Y-%m-%d"),
-            involved,
+            transaction["SplitType"],
+            *[transaction["Shares"].get(member, 0) for member in members],
             transaction.get("File Names", ""),
             ", ".join([attach["urls"][0]["url"] for attach in transaction["Attachments"] if "urls" in attach and attach["urls"]]),
-            transaction["Category"]
+            transaction["Category"],
+            transaction["CategoryCustom"]
         ]
-        
         return row_data
 
     @staticmethod
@@ -212,30 +227,20 @@ class TricountHandler:
         print(f"Transactions have been saved to {file_name}.xlsx.")
 
     @staticmethod
-    def write_to_csv(transactions, file_name):
-        """
-        Writes transaction data to a CSV file with the given file name.
-
-        Parameters:
-        - transactions (list): A list of transaction data.
-        - file_name (str): The name of the CSV file to save the data to (without the .csv extension).
-
-        The CSV file will have the following headers:
-        "Who Paid", "Total", "Currency", "Description", "When", "Involved", "File Names", "Attachment URLs", "Category"
-
-        Each transaction will be processed by the `prepare_transaction_data` method and written to the file.
-        """
+    def write_to_csv(transactions, file_name, memberships):
+        members = sorted([m["Name"] for m in memberships])
+        headers = (
+            ["Who Paid", "Total", "Currency", "Original Amount", "Original Currency", "Description", "When", "Split"]
+            + [f"{m}'s share" for m in members]
+            + ["File Names", "Attachment URLs", "Category", "Custom Category"]
+        )
         with open(f"{file_name}.csv", "w") as csvfile:
-            headers = ["Who Paid", "Total", "Currency", "Description", "When", "Involved", "File Names", "Attachment URLs", "Category"]
             transaction_writer = csv.writer(csvfile, delimiter=";")
             transaction_writer.writerow(headers)
 
-            # Iterate through each transaction and write its data to the CSV file
             for transaction in transactions:
-                row_data = TricountHandler.prepare_transaction_data(transaction)
+                row_data = TricountHandler.prepare_transaction_data(transaction, members)
                 transaction_writer.writerow(row_data)
-
-            print(f"Transactions have been saved to {file_name}.csv.")
 
     @staticmethod
     def write_to_sesterce_csv(memberships, transactions, file_name):
@@ -269,28 +274,45 @@ class TricountHandler:
 
 
 if __name__ == "__main__":
-    # example key
-    tricount_key = "tISWyMCgrIMgFuxudZ"
+    print("To find your Tricount key: open your Tricount and share it via a public link.")
+    print("You can paste the full URL (e.g. 'https://tricount.com/tISWyMCgrIMgFuxudZ') or just the key (e.g. 'tISWyMCgrIMgFuxudZ').")
+    user_input = input("Enter your Tricount key or URL: ").strip()
 
-    api = TricountAPI()
-    api.authenticate()
-    data = api.fetch_tricount_data(tricount_key)
+    if user_input.startswith("https://tricount.com/"):
+        tricount_key = user_input.replace("https://tricount.com/", "").split("/")[0]
+    else:
+        tricount_key = user_input
 
-    # save data to local file
-    with open('response_data.json', 'w') as f:
-        json.dump(data, f, indent=2)
+    try:
+        print("\nFetching your Tricount data...")
+        api = TricountAPI()
+        api.authenticate()
+        data = api.fetch_tricount_data(tricount_key)
 
-    # load data from local file
-    #with open('response_data.json', 'r') as f:
-    #    data = json.load(f)
+        # save data to local file
+        with open('response_data.json', 'w') as f:
+            json.dump(data, f, indent=2)
 
-    handler = TricountHandler()
-    tricount_title = handler.get_tricount_title(data)
+        # load data from local file
+        #with open('response_data.json', 'r') as f:
+        #    data = json.load(f)
 
-    memberships, transactions = handler.parse_tricount_data(data)
+        handler = TricountHandler()
+        tricount_title = handler.get_tricount_title(data)
 
-    handler.write_to_csv(transactions, file_name=f"Transactions {tricount_title}")
+        memberships, transactions = handler.parse_tricount_data(data)
 
-    #handler.write_to_excel(transactions, file_name=f"Transactions {tricount_title}")
-    #handler.write_to_sesterce_csv(memberships, transactions, f"Transaction {tricount_title} (Sesterce)")
-    #handler.download_attachments(transactions, download_folder=f"Attachments {tricount_title}")
+        file_name = f"Transactions {tricount_title}"
+        handler.write_to_csv(transactions, file_name=file_name, memberships=memberships)
+        print(f"Tricount '{tricount_title}' successfully exported to '{file_name}.csv'.")
+
+        #handler.write_to_excel(transactions, file_name=f"Transactions {tricount_title}")
+        #handler.write_to_sesterce_csv(memberships, transactions, f"Transaction {tricount_title} (Sesterce)")
+        #handler.download_attachments(transactions, download_folder=f"Attachments {tricount_title}")
+
+    except requests.exceptions.RequestException as e:
+        print(f"Error: Could not reach the Tricount API. Check your internet connection and try again. ({e})")
+    except (KeyError, ValueError):
+        print("Error: Could not parse the Tricount data. Make sure your key or URL is correct.")
+    except Exception as e:
+        print(f"An unexpected error occurred: {e}")
